@@ -1,25 +1,29 @@
-﻿using System.Runtime.CompilerServices;
+﻿using Microsoft.Extensions.Options;
+using System.Runtime.CompilerServices;
+using TaskLogger.Core.Configuration;
 using TaskLogger.Core.Interfaces;
 using TaskLogger.Core.Models;
 using TaskLogger.Core.Storage;
 
+[assembly: InternalsVisibleTo("TaskLogger.Tests")]
 namespace TaskLogger.Core.Services;
 
 internal class DefaultTaskLogger : ITaskLogger
 {
     private readonly ITaskLogStorage _storage;
 
-    public TaskLogLevel LogLevel { get; set; } = TaskLogLevel.Pending;
+    public TaskLogLevel LogLevel { get; set; }
 
-    public DefaultTaskLogger(ITaskLogStorage storage = null)
+    public DefaultTaskLogger(ITaskLogStorage storage, IOptions<TaskLoggerOptions> options)
     {
         _storage = storage ?? new InMemoryTaskLogStorage();
+        LogLevel = options.Value.DefaultLogLevel;
     }
 
     public IEnumerable<TaskLogEntry> GetLogEntries() =>
         _storage.GetAll();
 
-    public async Task Log(
+    public Task Log(
         Task task,
         string tag = null,
         [CallerMemberName] string callerMemberName = null,
@@ -27,7 +31,7 @@ internal class DefaultTaskLogger : ITaskLogger
         [CallerLineNumber] int callerLineNumber = 0)
     {
         if (LogLevel == TaskLogLevel.None)
-            return;
+            return task;
 
         var logEntry = new TaskLogEntry
         {
@@ -41,19 +45,35 @@ internal class DefaultTaskLogger : ITaskLogger
 
         _storage.Add(logEntry);
 
-        task.ContinueWith(t =>
-        {
-            _storage.Remove(t);
-        }, TaskContinuationOptions.ExecuteSynchronously);
+        WatchTaskForCompletion(task);
+
+        return task;
     }
 
-    public async Task<TResult> Log<TResult>(
+    public Task<TResult> Log<TResult>(
         Task<TResult> task,
         string tag = null,
         [CallerMemberName] string callerMemberName = null,
         [CallerFilePath] string callerFilePath = null,
         [CallerLineNumber] int callerLineNumber = 0)
     {
-        return await (Task<TResult>)Log((Task)task, tag, callerMemberName, callerFilePath, callerLineNumber);
+        Log((Task)task, tag, callerMemberName, callerFilePath, callerLineNumber);
+
+        return task;
+    }
+
+    private async void WatchTaskForCompletion(Task task)
+    {
+        try
+        {
+            await task;
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _storage.Remove(task);
+        }
     }
 }

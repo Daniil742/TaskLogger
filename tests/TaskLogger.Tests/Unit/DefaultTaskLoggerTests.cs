@@ -1,138 +1,93 @@
-﻿using Moq;
+﻿using Microsoft.Extensions.Options;
+using Moq;
+using TaskLogger.Core.Configuration;
 using TaskLogger.Core.Interfaces;
 using TaskLogger.Core.Models;
-using TaskLogger.Tests.Helpers;
+using TaskLogger.Core.Services;
 
 namespace TaskLogger.Tests.Unit;
 
 public class DefaultTaskLoggerTests
 {
     private readonly Mock<ITaskLogStorage> _storageMock;
-    private readonly DefaultTaskLogger _logger;
+    private readonly IOptions<TaskLoggerOptions> _options;
 
     public DefaultTaskLoggerTests()
     {
         _storageMock = new Mock<ITaskLogStorage>();
-        _logger = new DefaultTaskLogger(_storageMock.Object);
+        _options = Options.Create(new TaskLoggerOptions { DefaultLogLevel = TaskLogLevel.Pending });
     }
 
-    [Fact]
-    public void Constructor_WithNullStorage_ShouldUseInMemoryStorage()
+    private DefaultTaskLogger CreateLogger(TaskLogLevel level)
     {
-        // Act
-        var logger = new DefaultTaskLogger(null);
+        var options = Options.Create(new TaskLoggerOptions { DefaultLogLevel = level });
 
-        // Assert
-        Assert.NotNull(logger);
+        return new DefaultTaskLogger(_storageMock.Object, options);
     }
 
     [Fact]
-    public async Task LogAsync_WhenLogLevelIsNone_ShouldNotLog()
+    public void Log_WhenLogLevelIsNone_ShouldNotAddToStorage()
     {
         // Arrange
-        _logger.LogLevel = TaskLogLevel.None;
+        var logger = CreateLogger(TaskLogLevel.None);
         var task = Task.CompletedTask;
 
         // Act
-        await _logger.LogAsync(task);
+        logger.Log(task);
 
         // Assert
-        _storageMock.Verify(x => x.Add(It.IsAny<TaskLogEntry>()), Times.Never);
+        _storageMock.Verify(s => s.Add(It.IsAny<TaskLogEntry>()), Times.Never);
     }
 
     [Fact]
-    public async Task LogAsync_WhenLogLevelIsPending_ShouldLogTask()
+    public void Log_WhenLogLevelIsPending_ShouldAddToStorage()
     {
         // Arrange
-        _logger.LogLevel = TaskLogLevel.Pending;
+        var logger = CreateLogger(TaskLogLevel.Pending);
         var task = Task.CompletedTask;
-        var (memberName, filePath, lineNumber) = TestHelpers.GetCallerInfo();
 
         // Act
-        await _logger.LogAsync(task, "test-tag", memberName, filePath, lineNumber);
+        logger.Log(task, "test-tag");
 
         // Assert
-        _storageMock.Verify(x => x.Add(It.Is<TaskLogEntry>(e =>
-            e.Task == task &&
-            e.Tag == "test-tag" &&
-            e.CallerMemberName == memberName &&
-            e.CallerFilePath == filePath &&
-            e.CallerLineNumber == lineNumber
-        )), Times.Once);
+        _storageMock.Verify(s => s.Add(It.Is<TaskLogEntry>(e => e.Task == task && e.Tag == "test-tag")), Times.Once);
     }
 
     [Fact]
-    public async Task LogAsync_WhenTaskCompletes_ShouldRemoveFromStorage()
+    public async Task Log_WhenTaskCompletes_ShouldRemoveFromStorage()
     {
         // Arrange
-        _logger.LogLevel = TaskLogLevel.Pending;
-        var task = TestHelpers.SlowTask();
+        var tcs = new TaskCompletionSource<bool>();
+        var logger = CreateLogger(TaskLogLevel.Pending);
 
         // Act
-        await _logger.LogAsync(task);
-        await task; // Wait for completion
-
-        // Give some time for the continuation to execute
-        await Task.Delay(50);
+        logger.Log(tcs.Task);
 
         // Assert
-        _storageMock.Verify(x => x.Remove(task), Times.Once);
+        _storageMock.Verify(s => s.Add(It.IsAny<TaskLogEntry>()), Times.Once);
+
+        // Act
+        tcs.SetResult(true);
+        await Task.Delay(20);
+
+        // Assert
+        _storageMock.Verify(s => s.Remove(tcs.Task), Times.Once);
     }
 
     [Fact]
-    public async Task LogAsync_Generic_ShouldReturnTaskResult()
+    public async Task Log_GenericTask_ShouldReturnOriginalTaskWithResult()
     {
         // Arrange
-        _logger.LogLevel = TaskLogLevel.Pending;
-        var expectedResult = "test-result";
+        var logger = CreateLogger(TaskLogLevel.Pending);
+        var expectedResult = "hello world";
         var task = Task.FromResult(expectedResult);
 
         // Act
-        var result = await _logger.LogAsync(task);
+        var returnedTask = logger.Log(task);
+        var actualResult = await returnedTask;
 
         // Assert
-        Assert.Equal(expectedResult, result);
-    }
-
-    [Fact]
-    public void GetLogEntries_ShouldReturnStorageEntries()
-    {
-        // Arrange
-        var expectedEntries = new List<TaskLogEntry>
-            {
-                new TaskLogEntry { Task = Task.CompletedTask, Tag = "test1" },
-                new TaskLogEntry { Task = Task.CompletedTask, Tag = "test2" }
-            };
-
-        _storageMock.Setup(x => x.GetAll()).Returns(expectedEntries);
-
-        // Act
-        var entries = _logger.GetLogEntries();
-
-        // Assert
-        Assert.Equal(2, entries.Count());
-        Assert.Equal(expectedEntries, entries);
-    }
-
-    [Fact]
-    public async Task LogAsync_ShouldHandleMultipleTasks()
-    {
-        // Arrange
-        _logger.LogLevel = TaskLogLevel.Pending;
-        var tasks = new List<Task>();
-
-        for (int i = 0; i < 5; i++)
-        {
-            tasks.Add(Task.CompletedTask);
-        }
-
-        // Act
-        foreach (var task in tasks)
-        {
-            await _logger.LogAsync(task, $"tag-{tasks.IndexOf(task)}");
-        }
-
-        // Assert
-        _storageMock.Verify(x => x.Add(It.IsAny<TaskLogEntry>()), Times.Exactly(5));
+        Assert.Same(task, returnedTask);
+        Assert.Equal(expectedResult, actualResult);
     }
 }

@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TaskLogger.Core.Configuration;
 using TaskLogger.Core.Interfaces;
 using TaskLogger.Core.Services;
@@ -11,20 +12,28 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddTaskLogger(this IServiceCollection services,
         Action<TaskLoggerOptions> configure = null)
     {
-        var options = new TaskLoggerOptions();
-        configure?.Invoke(options);
+        services.AddOptions();
 
-        services.AddSingleton<ITaskLogStorage, InMemoryTaskLogStorage>();
-        services.AddSingleton<ITaskLogger, DefaultTaskLogger>();
+        if (configure != null)
+            services.Configure(configure);
+
+        services.TryAddSingleton<ITaskLogStorage, InMemoryTaskLogStorage>();
+        services.TryAddSingleton<ITaskLogger, DefaultTaskLogger>();
 
         return services;
     }
 
-    public static IServiceCollection AddTaskLogger<TStorage>(this IServiceCollection services)
-        where TStorage : class, ITaskLogStorage
+    public static IServiceCollection AddTaskLogger<TStorage>(this IServiceCollection services,
+        Action<TaskLoggerOptions> configure = null) where TStorage : class, ITaskLogStorage
     {
-        services.AddSingleton<ITaskLogStorage, TStorage>();
-        services.AddSingleton<ITaskLogger, DefaultTaskLogger>();
+        services.AddOptions();
+
+        if (configure != null)
+            services.Configure(configure);
+
+        services.TryAddSingleton<ITaskLogStorage, TStorage>();
+        services.TryAddSingleton<ITaskLogger, DefaultTaskLogger>();
+
         return services;
     }
 }

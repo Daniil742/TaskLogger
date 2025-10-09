@@ -1,4 +1,5 @@
 ﻿using TaskLogger.Core.Models;
+using TaskLogger.Core.Storage;
 
 namespace TaskLogger.Tests.Unit;
 
@@ -11,12 +12,22 @@ public class InMemoryTaskLogStorageTests
         _storage = new InMemoryTaskLogStorage();
     }
 
+    private TaskLogEntry CreateTaskLogEntry(Task task, string tag)
+    {
+        var entry = new TaskLogEntry();
+
+        typeof(TaskLogEntry).GetProperty(nameof(TaskLogEntry.Task)).SetValue(entry, task);
+        typeof(TaskLogEntry).GetProperty(nameof(TaskLogEntry.Tag)).SetValue(entry, tag);
+
+        return entry;
+    }
+
     [Fact]
     public void Add_ShouldStoreEntry()
     {
         // Arrange
-        var task = Task.CompletedTask;
-        var entry = new TaskLogEntry { Task = task, Tag = "test" };
+        var task = new Task(() => { });
+        var entry = CreateTaskLogEntry(task, "test");
 
         // Act
         _storage.Add(entry);
@@ -61,8 +72,13 @@ public class InMemoryTaskLogStorageTests
     public void Clear_ShouldRemoveAllEntries()
     {
         // Arrange
-        _storage.Add(new TaskLogEntry { Task = Task.CompletedTask, Tag = "test1" });
-        _storage.Add(new TaskLogEntry { Task = Task.CompletedTask, Tag = "test2" });
+        var entry1 = CreateTaskLogEntry(new Task(() => { }), "test1");
+        var entry2 = CreateTaskLogEntry(new Task(() => { }), "test2");
+
+        _storage.Add(entry1);
+        _storage.Add(entry2);
+
+        Assert.Equal(2, _storage.GetAll().Count());
 
         // Act
         _storage.Clear();
@@ -76,8 +92,8 @@ public class InMemoryTaskLogStorageTests
     public void GetAll_ShouldReturnAllEntries()
     {
         // Arrange
-        var entry1 = new TaskLogEntry { Task = Task.CompletedTask, Tag = "test1" };
-        var entry2 = new TaskLogEntry { Task = Task.CompletedTask, Tag = "test2" };
+        var entry1 = CreateTaskLogEntry(new Task(() => { }), "test1");
+        var entry2 = CreateTaskLogEntry(new Task(() => { }), "test2");
 
         _storage.Add(entry1);
         _storage.Add(entry2);
